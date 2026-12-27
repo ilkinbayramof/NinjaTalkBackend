@@ -36,6 +36,9 @@ object EmailService {
             email.setSmtpPort(smtpPort)
             email.setAuthenticator(DefaultAuthenticator(smtpUsername, smtpPassword))
             email.isSSLOnConnect = true
+            // With SSL-on-connect commons-email ignores setSmtpPort and uses the SSL port, which
+            // defaults to 465. Hetzner blocks 465 outbound, so the port has to be set here too.
+            email.setSslSmtpPort(smtpPort.toString())
             email.setFrom(fromEmail, fromName)
             email.subject = "Psst - Reset Password"
             val htmlMsg = """
