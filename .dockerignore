@@ -1,0 +1,19 @@
+# Never ship the git history: it carries credentials, including the token in the remote URL.
+.git
+.gitignore
+
+# Build output - the image builds its own.
+build/
+bin/
+.gradle/
+.kotlin/
+
+# Local tooling and secrets
+.idea/
+.vscode/
+.env
+*.log
+uploads/
+
+# Secrets are mounted at run time, never baked into the image.
+src/main/resources/firebase-adminsdk.json

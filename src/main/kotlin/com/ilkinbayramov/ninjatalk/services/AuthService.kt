@@ -81,6 +81,13 @@ class AuthService(private val jwtService: JwtService) {
     }
 
     suspend fun forgotPassword(email: String): Result<Unit> {
+        // Without this, anyone can loop this endpoint and burn the whole daily sending quota,
+        // after which real users stop receiving reset links. Keyed per address, in memory: good
+        // enough for a single instance, and the window is short.
+        if (!resetThrottle.allow(email.trim().lowercase())) {
+            println("\u26a0\ufe0f  AUTH: reset request throttled for $email")
+            return Result.success(Unit)
+        }
         return dbQuery {
             val user = Users.select { Users.email eq email }.singleOrNull()
                 ?: return@dbQuery Result.success(Unit) // Başarılı dön ki e-posta tespiti yapılamasın
@@ -95,8 +102,10 @@ class AuthService(private val jwtService: JwtService) {
                 it[createdAt] = System.currentTimeMillis()
             }
 
-            // TODO: Sunucunuzun gerçek URL'si buraya yazılmalı.
-            val resetLink = "http://localhost:8080/api/auth/reset-password-page?token=$token"
+            // Public address of this server. Must be set in production: the link is opened on the
+            // user's own phone, where localhost points at the phone itself and the page is dead.
+            val baseUrl = System.getenv("APP_BASE_URL")?.trimEnd('/') ?: "http://localhost:8080"
+            val resetLink = "$baseUrl/api/auth/reset-password-page?token=$token"
             EmailService.sendPasswordResetEmail(email, resetLink)
 
             Result.success(Unit)
@@ -126,4 +135,28 @@ class AuthService(private val jwtService: JwtService) {
             Result.success(Unit)
         }
     }
+
+    /** Allows [MAX_RESET_REQUESTS] requests per address per [RESET_WINDOW_MS]. */
+    private object resetThrottle {
+        private const val MAX_RESET_REQUESTS = 3
+        private const val RESET_WINDOW_MS = 60 * 60 * 1000L
+        private val hits = java.util.concurrent.ConcurrentHashMap<String, MutableList<Long>>()
+
+        fun allow(key: String): Boolean {
+            val now = System.currentTimeMillis()
+            val times = hits.computeIfAbsent(key) { mutableListOf() }
+            synchronized(times) {
+                times.removeAll { now - it > RESET_WINDOW_MS }
+                if (times.size >= MAX_RESET_REQUESTS) return false
+                times.add(now)
+            }
+            if (hits.size > 10_000) {
+                hits.entries.removeIf { entry ->
+                    synchronized(entry.value) { entry.value.all { now - it > RESET_WINDOW_MS } }
+                }
+            }
+            return true
+        }
+    }
+
 }

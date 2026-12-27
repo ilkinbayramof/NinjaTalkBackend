@@ -4,27 +4,36 @@ import org.apache.commons.mail.DefaultAuthenticator
 import org.apache.commons.mail.HtmlEmail
 
 object EmailService {
-    // TODO: GMAIL hesabı bilgilerinizi buraya girin (veya ortam değişkenlerinden alın)
-    private const val SMTP_HOST = "smtp.gmail.com"
-    private const val SMTP_PORT = 465 // or 587
-    private const val SMTP_USERNAME = "ilkinbayramov066@gmail.com"
-    private const val SMTP_PASSWORD = "rhzlwdiahzayuvbm"
+    // Credentials come from the environment. They used to be hard-coded here, which leaked the
+    // Gmail app password through the public repository - never put them back in source.
+    private val smtpHost = System.getenv("SMTP_HOST") ?: "smtp.gmail.com"
+    private val smtpPort = System.getenv("SMTP_PORT")?.toIntOrNull() ?: 465
+    private val smtpUsername = System.getenv("SMTP_USERNAME")
+    private val smtpPassword = System.getenv("SMTP_PASSWORD")
+    private val fromName = System.getenv("SMTP_FROM_NAME") ?: "Psst Support"
 
     fun sendPasswordResetEmail(toEmail: String, resetLink: String) {
         println("=====================================================")
         println("TEST İÇİN ŞİFRE SIFIRLAMA LİNKİ:")
         println(resetLink)
         println("=====================================================")
-        
+
+        if (smtpUsername.isNullOrBlank() || smtpPassword.isNullOrBlank()) {
+            println(
+                    "⚠️  EMAIL: SMTP_USERNAME / SMTP_PASSWORD not set - reset e-mail not sent. " +
+                            "Use the link printed above when developing locally."
+            )
+            return
+        }
+
         try {
             val email = HtmlEmail()
-            email.hostName = SMTP_HOST
-            email.setSmtpPort(SMTP_PORT)
-            email.setAuthenticator(DefaultAuthenticator(SMTP_USERNAME, SMTP_PASSWORD))
+            email.hostName = smtpHost
+            email.setSmtpPort(smtpPort)
+            email.setAuthenticator(DefaultAuthenticator(smtpUsername, smtpPassword))
             email.isSSLOnConnect = true
-            email.setFrom(SMTP_USERNAME, "PeChat Support")
-            email.subject = "PeChat - Reset Password"
-            
+            email.setFrom(smtpUsername, fromName)
+            email.subject = "Psst - Reset Password"
             val htmlMsg = """
                 <html>
                     <body>

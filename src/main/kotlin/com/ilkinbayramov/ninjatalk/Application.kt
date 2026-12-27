@@ -34,13 +34,26 @@ fun main() {
     // Initialize Firebase Admin SDK
     com.ilkinbayramov.ninjatalk.config.FirebaseConfig.initialize()
 
-    embeddedServer(Netty, port = 8080, host = "0.0.0.0", module = Application::module)
+    val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
+    embeddedServer(Netty, port = port, host = "0.0.0.0", module = Application::module)
             .start(wait = true)
 }
 
 fun Application.module() {
 
-    val jwtSecret = System.getenv("JWT_SECRET") ?: "your-secret-key-change-in-production"
+    // No usable fallback on purpose. A default secret that sits in a public repository lets
+    // anyone mint a valid token for any account, so refuse to boot instead of running wide open.
+    val jwtSecret =
+            System.getenv("JWT_SECRET")?.takeIf { it.isNotBlank() }
+                    ?: if (System.getenv("ALLOW_INSECURE_DEFAULTS") == "true") {
+                        println("\u26a0\ufe0f  JWT_SECRET not set - using the insecure development secret.")
+                        "your-secret-key-change-in-production"
+                    } else {
+                        error(
+                                "JWT_SECRET is not set. Set it to a long random string, or set " +
+                                        "ALLOW_INSECURE_DEFAULTS=true for local development only."
+                        )
+                    }
     val jwtService = JwtService(jwtSecret)
     val authService = AuthService(jwtService)
     val boostService =
@@ -56,7 +69,23 @@ fun Application.module() {
     install(ContentNegotiation) { json() }
 
     install(CORS) {
-        anyHost()
+        // The mobile apps are not browsers and ignore CORS entirely; this only matters for the
+        // reset-password page and any future web client. Wide open unless ALLOWED_ORIGINS is set.
+        val allowedOrigins =
+                System.getenv("ALLOWED_ORIGINS")
+                        ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        .orEmpty()
+        if (allowedOrigins.isEmpty()) {
+            anyHost()
+        } else {
+            allowedOrigins.forEach { origin ->
+                val withoutScheme = origin.substringAfter("://")
+                val scheme = origin.substringBefore("://", "https")
+                allowHost(withoutScheme, schemes = listOf(scheme))
+            }
+        }
         allowHeader("Content-Type")
         allowHeader("Authorization")
     }

@@ -1,198 +1,121 @@
-# 🎯 NinjaTalk Backend Deployment Rehberi
+# Psst Backend — Deployment
 
-## Adım 1: MongoDB Atlas Kurulumu (5 dakika)
+Target: a single Hetzner Cloud VPS running three containers — Caddy (HTTPS), the Ktor app,
+and PostgreSQL. Caddy is the only one with published ports.
 
-### 1.1 Hesap Oluşturma
-1. [MongoDB Atlas](https://www.mongodb.com/cloud/atlas/register)'a gidin
-2. Google veya email ile ücretsiz hesap oluşturun
-3. "Build a Database" butonuna tıklayın
+Replaces the old Railway + MongoDB guide; this project uses PostgreSQL.
 
-### 1.2 Cluster Oluşturma
-1. **FREE** tier seçin (M0 Sandbox)
-2. Provider: **AWS** (veya Google Cloud)
-3. Region: Size en yakın bölge (örn: Frankfurt)
-4. Cluster Name: `NinjaTalk` (veya istediğiniz isim)
-5. "Create" butonuna tıklayın (2-3 dakika sürer)
+## What you need first
 
-### 1.3 Database Kullanıcısı Oluşturma
-1. Sol menüden **Database Access** seçin
-2. "Add New Database User" butonuna tıklayın
-3. Authentication Method: **Password**
-4. Username: `ninjatalk` (veya istediğiniz)
-5. Password: Güvenli bir şifre oluşturun (kaydedin!)
-6. Database User Privileges: **Read and write to any database**
-7. "Add User" butonuna tıklayın
+| Thing | Notes |
+|---|---|
+| Hetzner server | CX23 (2 vCPU / 4 GB) is enough. Ubuntu 24.04. |
+| Domain | An `A` record, e.g. `api.yourdomain.com`, pointing at the server IP. Required: Let's Encrypt will not issue a certificate for a bare IP, and Android blocks cleartext HTTP. |
+| Resend API key | Free tier. Verify the domain in Resend so mail is sent from `noreply@yourdomain.com`. |
+| `firebase-adminsdk.json` | From the Firebase console. Never committed. |
 
-### 1.4 Network Access Ayarları
-1. Sol menüden **Network Access** seçin
-2. "Add IP Address" butonuna tıklayın
-3. "Allow Access from Anywhere" seçin (0.0.0.0/0)
-4. "Confirm" butonuna tıklayın
+Confirm DNS has propagated before deploying, or Caddy's first certificate request fails:
 
-### 1.5 Connection String Alma
-1. Sol menüden **Database** seçin
-2. Cluster'ınızın yanındaki "Connect" butonuna tıklayın
-3. "Drivers" seçin
-4. Driver: **Node.js** (veya herhangi biri)
-5. Connection string'i kopyalayın:
-   ```
-   mongodb+srv://ninjatalk:<password>@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority
-   ```
-6. `<password>` kısmını gerçek şifrenizle değiştirin
-
-✅ MongoDB Atlas hazır!
-
----
-
-## Adım 2: Railway.app ile Deployment (10 dakika)
-
-### 2.1 Railway Hesabı
-1. [Railway.app](https://railway.app/)'e gidin
-2. "Login" → **"Login with GitHub"** ile giriş yapın
-3. GitHub hesabınızı bağlayın
-
-### 2.2 Proje Oluşturma
-1. Dashboard'da "New Project" butonuna tıklayın
-2. "Deploy from GitHub repo" seçin
-3. Repository'nizi seçin: `NinjaTalkBackEnd`
-4. Railway otomatik olarak Dockerfile'ı algılayacak
-
-### 2.3 Environment Variables Ekleme
-1. Projenizin sayfasında **"Variables"** tab'ına gidin
-2. Şu değişkenleri ekleyin:
-
-   **MONGODB_URI:**
-   ```
-   mongodb+srv://ninjatalk:yourpassword@cluster0.xxxxx.mongodb.net/ninjatalk?retryWrites=true&w=majority
-   ```
-   (MongoDB Atlas'tan aldığınız connection string)
-
-   **JWT_SECRET:**
-   ```
-   super-secret-jwt-key-2024-ninjatalk-production
-   ```
-   (Güvenli bir random string)
-
-3. "Add" butonuna tıklayın
-
-### 2.4 Deploy
-1. Railway otomatik olarak deploy edecek
-2. "Deployments" tab'ında ilerlemeyi izleyin
-3. Build tamamlandığında (2-3 dakika) ✅ yeşil işaret göreceksiniz
-
-### 2.5 Public URL Alma
-1. "Settings" tab'ına gidin
-2. "Networking" bölümünde "Generate Domain" butonuna tıklayın
-3. Otomatik domain oluşturulacak:
-   ```
-   https://ninjatalkbackend-production.up.railway.app
-   ```
-4. Bu URL'i kopyalayın - Android uygulamanızda kullanacaksınız!
-
-✅ Backend deploy edildi ve çalışıyor!
-
----
-
-## Adım 3: Test Etme
-
-### 3.1 Health Check
-Tarayıcınızda şu URL'i açın:
 ```
-https://your-app.up.railway.app/health
-```
-"OK" yazısını görmelisiniz.
-
-### 3.2 Register Test
-Terminal'de:
-```bash
-curl -X POST https://your-app.up.railway.app/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "test@example.com",
-    "password": "test123",
-    "gender": "MALE",
-    "birthDate": "2000-01-15"
-  }'
+dig +short api.yourdomain.com
 ```
 
-Başarılı yanıt:
-```json
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "userId": "...",
-  "email": "test@example.com"
-}
+## Server setup
+
+As root on a fresh Ubuntu 24.04 box:
+
+```
+apt update && apt upgrade -y
+curl -fsSL https://get.docker.com | sh
 ```
 
-### 3.3 Login Test
-```bash
-curl -X POST https://your-app.up.railway.app/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "test@example.com",
-    "password": "test123"
-  }'
+Lock the firewall down to SSH and HTTP(S). Do this in the Hetzner Cloud console (Firewalls),
+so the rules survive a rebuild: allow inbound TCP 22, 80, 443 and nothing else.
+
+## Deploy
+
+```
+git clone https://github.com/ilkinbayramof/NinjaTalkBackend.git /opt/psst
+cd /opt/psst
+cp .env.example .env
 ```
 
-✅ Her iki test de başarılı olmalı!
+Fill in `.env`. Generate the two secrets with `openssl rand -base64 36`.
 
----
+Put the Firebase credentials where the compose file expects them:
 
-## Adım 4: Android Uygulamasına Bağlama
-
-### 4.1 Base URL Güncelleme
-Android projenizde API base URL'ini güncelleyin:
-
-```kotlin
-// Önceki (local):
-const val BASE_URL = "http://10.0.2.2:8080/"
-
-// Yeni (production):
-const val BASE_URL = "https://your-app.up.railway.app/"
+```
+mkdir -p secrets
+# copy firebase-adminsdk.json into secrets/ via scp, then:
+chmod 600 secrets/firebase-adminsdk.json
 ```
 
-### 4.2 Internet Permission
-`AndroidManifest.xml` dosyasında internet izni olduğundan emin olun:
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
+Then:
+
+```
+docker compose up -d --build
+docker compose logs -f app
 ```
 
-### 4.3 Test
-1. Android uygulamanızı çalıştırın
-2. Register ekranından yeni kullanıcı oluşturun
-3. Login yapın
-4. Ana ekrana yönlendirilmelisiniz!
+The first build takes a few minutes (Gradle downloads its dependencies). The app creates and
+migrates its own tables on boot — `DatabaseFactory.init()` is idempotent, so restarts are safe.
 
----
+Check it:
 
-## 🎉 Tamamlandı!
+```
+curl https://api.yourdomain.com/
+```
 
-Backend'iniz artık ücretsiz olarak çalışıyor:
-- ✅ MongoDB Atlas (512 MB ücretsiz)
-- ✅ Railway.app (500 saat/ay ücretsiz)
-- ✅ HTTPS otomatik
-- ✅ Otomatik deploy (GitHub'a push yapınca)
+Should answer `NinjaTalk Backend is running!` over a valid certificate.
 
-## 📊 Monitoring
+## Point the apps at it
 
-Railway Dashboard'dan:
-- CPU/RAM kullanımı
-- Request sayısı
-- Loglar
-- Deploy geçmişi
+Three files hardcode the base URL; miss one and you get a 404 from a stale host:
 
-hepsini görebilirsiniz.
+- `composeApp/src/androidMain/kotlin/com/ilkinbayramov/psst/utils/AppConfig.android.kt`
+- `composeApp/src/androidMain/kotlin/com/ilkinbayramov/psst/data/ApiClient.android.kt`
+- `composeApp/src/iosMain/kotlin/com/ilkinbayramov/psst/utils/AppConfig.ios.kt`
 
-## 🔄 Güncelleme
+Set each to `https://api.yourdomain.com`. WebSocket URLs derive from it automatically
+(`WebSocketManager` rewrites `https` to `wss`), so there is nothing else to change.
 
-Kod değişikliği yaptığınızda:
-1. GitHub'a push yapın
-2. Railway otomatik olarak yeniden deploy eder
-3. 2-3 dakika sonra yeni versiyon yayında!
+## Updating
 
-## ⚠️ Önemli Notlar
+```
+cd /opt/psst && git pull && docker compose up -d --build
+```
 
-- Railway free tier: **500 saat/ay** (yaklaşık 20 gün 24/7)
-- Eğer limit dolursa: Render.com'a geçin (tamamen ücretsiz ama uyur)
-- MongoDB Atlas: **512 MB** yeterli (binlerce kullanıcı)
-- Production'da CORS ayarlarını güncellemeyi unutmayın!
+Profile photos live in the `uploads` volume and survive rebuilds. Database data lives in
+`pgdata`. Neither is touched by `up -d --build`.
+
+## Backups
+
+Nothing is backed up by default. At minimum, dump the database on a schedule:
+
+```
+docker compose exec -T db pg_dump -U postgres ninjatalk | gzip > backup-$(date +%F).sql.gz
+```
+
+Hetzner's own backups (20% of the server price) snapshot the whole disk and are the simpler
+option if you would rather not script it.
+
+## Environment variables
+
+See `.env.example` for the full list. Two behave differently from before:
+
+- `JWT_SECRET` — **the app now refuses to start without it.** The old hardcoded fallback is
+  public in this repository, so anyone could forge a token for any account. For local
+  development set `ALLOW_INSECURE_DEFAULTS=true` to get the old behaviour back.
+- `APP_BASE_URL` — the public address used to build password-reset links. Set automatically
+  from `DOMAIN` by the compose file. Without it the links point at `localhost` and are dead
+  on the user's phone.
+
+## Local development
+
+```
+ALLOW_INSECURE_DEFAULTS=true ./gradlew run
+```
+
+Expects PostgreSQL on `localhost:5432` (database `ninjatalk`, user/password `postgres`).
+With no SMTP variables set, reset e-mails are not sent — the link is printed to the console
+instead, which is what you want locally.

@@ -1,0 +1,21 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	# Certificates are obtained and renewed automatically by Caddy.
+	encode gzip
+
+	# Profile photos can be large; the default body limit would reject them.
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy app:8080 {
+		# WebSocket upgrades pass through untouched.
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
