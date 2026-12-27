@@ -117,5 +117,9 @@ ALLOW_INSECURE_DEFAULTS=true ./gradlew run
 ```
 
 Expects PostgreSQL on `localhost:5432` (database `ninjatalk`, user/password `postgres`).
+Mail goes through Resend. `SMTP_USERNAME` is the literal word `resend`, `SMTP_PASSWORD` is the
+API key, and `SMTP_FROM_EMAIL` is the address recipients see — it must be on a domain verified
+with Resend. Use port **2465**, not 465: Hetzner blocks outbound 25 and 465 on new accounts.
+
 With no SMTP variables set, reset e-mails are not sent — the link is printed to the console
 instead, which is what you want locally.
