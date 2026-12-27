@@ -11,6 +11,10 @@ object EmailService {
     private val smtpUsername = System.getenv("SMTP_USERNAME")
     private val smtpPassword = System.getenv("SMTP_PASSWORD")
     private val fromName = System.getenv("SMTP_FROM_NAME") ?: "Psst Support"
+    // The address recipients see. With Gmail the username *is* the address, but a relay like
+    // Resend authenticates with a literal user name ("resend"), so the sender has to be given
+    // separately - and it must be on a domain that is verified with the relay.
+    private val fromEmail = System.getenv("SMTP_FROM_EMAIL")?.takeIf { it.isNotBlank() } ?: smtpUsername
 
     fun sendPasswordResetEmail(toEmail: String, resetLink: String) {
         println("=====================================================")
@@ -32,7 +36,7 @@ object EmailService {
             email.setSmtpPort(smtpPort)
             email.setAuthenticator(DefaultAuthenticator(smtpUsername, smtpPassword))
             email.isSSLOnConnect = true
-            email.setFrom(smtpUsername, fromName)
+            email.setFrom(fromEmail, fromName)
             email.subject = "Psst - Reset Password"
             val htmlMsg = """
                 <html>
