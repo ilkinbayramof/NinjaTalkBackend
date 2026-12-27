@@ -90,14 +90,25 @@ Profile photos live in the `uploads` volume and survive rebuilds. Database data 
 
 ## Backups
 
-Nothing is backed up by default. At minimum, dump the database on a schedule:
+`/usr/local/bin/psst-backup` dumps the database to `/opt/psst/backups`, discards anything
+older than 14 days, and refuses to keep a dump that came out suspiciously small. `cron.d`
+runs it daily at 03:30 UTC and appends to `/var/log/psst-backup.log`.
+
+Run it by hand before any deploy that changes the schema:
 
 ```
-docker compose exec -T db pg_dump -U postgres ninjatalk | gzip > backup-$(date +%F).sql.gz
+ssh root@<server> psst-backup
 ```
 
-Hetzner's own backups (20% of the server price) snapshot the whole disk and are the simpler
-option if you would rather not script it.
+To restore:
+
+```
+zcat /opt/psst/backups/psst_<stamp>.sql.gz | docker compose exec -T db psql -U postgres ninjatalk
+```
+
+The dumps sit on the same disk as the database, so they survive a bad migration or a mistaken
+delete, not the loss of the server. Copying them off the machine, or paying for Hetzner's own
+backups (20% of the server price), is what covers that.
 
 ## Environment variables
 

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Dumps the Psst database to /opt/psst/backups and keeps the last 14 days.
+# Run it by hand before any deploy that changes the schema.
+set -euo pipefail
+cd /opt/psst
+# Read the two values directly: sourcing .env breaks on values containing spaces.
+PGUSER=$(grep -E "^POSTGRES_USER=" .env | cut -d= -f2-); PGUSER=${PGUSER:-postgres}
+PGDB=$(grep -E "^POSTGRES_DB=" .env | cut -d= -f2-); PGDB=${PGDB:-ninjatalk}
+DIR=/opt/psst/backups
+OUT="$DIR/psst_$(date +%Y-%m-%d_%H%M).sql.gz"
+docker compose exec -T db pg_dump -U "$PGUSER" "$PGDB" | gzip > "$OUT"
+# A dump that failed halfway is worse than none: refuse to keep a tiny file.
+SIZE=$(stat -c %s "$OUT")
+if [ "$SIZE" -lt 1000 ]; then
+  echo "backup failed: $OUT is only $SIZE bytes" >&2
+  rm -f "$OUT"
+  exit 1
+fi
+find "$DIR" -name "psst_*.sql.gz" -mtime +14 -delete
+echo "backup ok: $OUT ($SIZE bytes)"
