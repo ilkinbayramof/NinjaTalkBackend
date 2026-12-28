@@ -6,16 +6,29 @@ import com.ilkinbayramov.ninjatalk.models.requests.LoginRequest
 import com.ilkinbayramov.ninjatalk.models.requests.RegisterRequest
 import com.ilkinbayramov.ninjatalk.models.responses.AuthResponse
 import com.ilkinbayramov.ninjatalk.utils.PasswordHasher
+import java.time.LocalDate
 import java.util.UUID
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import com.ilkinbayramov.ninjatalk.database.PasswordResetTokens
+
+class AccountSuspendedException :
+        Exception("This account has been closed for breaking the Terms of Use")
 
 class AuthService(private val jwtService: JwtService) {
 
     companion object {
         const val USERNAME_MIN_LENGTH = 2
         const val USERNAME_MAX_LENGTH = 20
+        const val MINIMUM_AGE = 18
+        private const val MAXIMUM_AGE = 120
+
+        /** False for anything that is not a believable ISO birth date of an adult. */
+        fun isAdult(birthDate: String, today: LocalDate = LocalDate.now()): Boolean {
+            val born = runCatching { LocalDate.parse(birthDate) }.getOrNull() ?: return false
+            return !born.plusYears(MINIMUM_AGE.toLong()).isAfter(today) &&
+                    born.plusYears(MAXIMUM_AGE.toLong()).isAfter(today)
+        }
     }
 
     suspend fun register(request: RegisterRequest): Result<AuthResponse> {
@@ -26,6 +39,12 @@ class AuthService(private val jwtService: JwtService) {
                         Exception(
                                 "Username must be between $USERNAME_MIN_LENGTH and $USERNAME_MAX_LENGTH characters"
                         )
+                )
+            }
+
+            if (!isAdult(request.birthDate)) {
+                return@dbQuery Result.failure(
+                        Exception("You must be at least $MINIMUM_AGE years old to use Psst")
                 )
             }
 
@@ -71,6 +90,11 @@ class AuthService(private val jwtService: JwtService) {
             // their real e-mail, but ones deleted before that change still do.
             if (user[Users.isDeleted]) {
                 return@dbQuery Result.failure(Exception("Invalid email or password"))
+            }
+
+            // Checked after the password, so only the owner learns the account is closed
+            if (user[Users.isBanned]) {
+                return@dbQuery Result.failure(AccountSuspendedException())
             }
 
             val userId = user[Users.id]

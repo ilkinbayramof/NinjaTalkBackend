@@ -5,6 +5,7 @@ import com.ilkinbayramov.ninjatalk.database.Users
 import com.ilkinbayramov.ninjatalk.models.User
 import com.ilkinbayramov.ninjatalk.utils.PasswordHasher
 import java.util.UUID
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.update
@@ -22,26 +23,46 @@ class UserService(
             boostService?.activeBoostUserIds() ?: emptySet()
 
     /** Accounts created before usernames existed fall back to the e-mail prefix. */
-    private fun displayNameOf(row: org.jetbrains.exposed.sql.ResultRow): String =
+    private fun displayNameOf(row: ResultRow): String =
             row[Users.displayName]
                     ?: row[Users.email].substringBefore("@").replaceFirstChar { it.uppercase() }
+
+    private fun toUser(row: ResultRow, boosted: Set<String>) =
+            User(
+                    id = row[Users.id],
+                    email = row[Users.email],
+                    displayName = displayNameOf(row),
+                    gender = row[Users.gender],
+                    birthDate = row[Users.birthDate],
+                    bio = row[Users.bio],
+                    profileImageUrl = row[Users.profileImageUrl],
+                    isPremium = row[Users.isPremium] || row[Users.id] in boosted,
+                    fcmToken = row[Users.fcmToken]
+            )
+
+    /**
+     * Whether the account may still use the app. Tokens live for a year, so this is what makes a
+     * ban or a deletion take effect immediately instead of when the token expires.
+     */
+    suspend fun isActive(userId: String): Boolean = dbQuery {
+        Users.select {
+                    (Users.id eq userId) and
+                            (Users.isDeleted eq false) and
+                            (Users.isBanned eq false)
+                }
+                .count() > 0
+    }
 
     suspend fun getUserById(userId: String): User? {
         val boosted = boostedUserIds()
         return dbQuery {
-            Users.select { (Users.id eq userId) and (Users.isDeleted eq false) }
+            Users.select {
+                        (Users.id eq userId) and
+                                (Users.isDeleted eq false) and
+                                (Users.isBanned eq false)
+                    }
                 .mapNotNull {
-                    User(
-                            id = it[Users.id],
-                            email = it[Users.email],
-                            displayName = displayNameOf(it),
-                            gender = it[Users.gender],
-                            birthDate = it[Users.birthDate],
-                            bio = it[Users.bio],
-                            profileImageUrl = it[Users.profileImageUrl],
-                            isPremium = it[Users.isPremium] || it[Users.id] in boosted,
-                            fcmToken = it[Users.fcmToken]
-                    )
+                    toUser(it, boosted)
                 }
                 .singleOrNull()
         }
@@ -67,18 +88,8 @@ class UserService(
     suspend fun getAllUsers(): List<User> {
         val boosted = boostedUserIds()
         return dbQuery {
-            Users.select { Users.isDeleted eq false }.map {
-                User(
-                        id = it[Users.id],
-                        email = it[Users.email],
-                        displayName = displayNameOf(it),
-                        gender = it[Users.gender],
-                        birthDate = it[Users.birthDate],
-                        bio = it[Users.bio],
-                        profileImageUrl = it[Users.profileImageUrl],
-                        isPremium = it[Users.isPremium] || it[Users.id] in boosted,
-                        fcmToken = it[Users.fcmToken]
-                )
+            Users.select { (Users.isDeleted eq false) and (Users.isBanned eq false) }.map {
+                toUser(it, boosted)
             }
         }
     }
@@ -92,19 +103,9 @@ class UserService(
         return dbQuery {
         val currentYear = java.time.LocalDate.now().year
 
-        Users.select { Users.isDeleted eq false }
+        Users.select { (Users.isDeleted eq false) and (Users.isBanned eq false) }
                 .map {
-                    User(
-                            id = it[Users.id],
-                            email = it[Users.email],
-                            displayName = displayNameOf(it),
-                            gender = it[Users.gender],
-                            birthDate = it[Users.birthDate],
-                            bio = it[Users.bio],
-                            profileImageUrl = it[Users.profileImageUrl],
-                            isPremium = it[Users.isPremium] || it[Users.id] in boosted,
-                            fcmToken = it[Users.fcmToken]
-                    )
+                    toUser(it, boosted)
                 }
                 .filter { user ->
                     // Gender filter

@@ -22,45 +22,38 @@ fun Route.blockRoutes(blockService: BlockService = BlockService()) {
 
                 val request = call.receive<BlockUserRequest>()
 
-                println(
-                        "DEBUG BACKEND: Block request - blockerId: $userId, blockedId: ${request.blockedUserId}"
-                )
-
-                val success = blockService.blockUser(userId, request.blockedUserId)
-
-                println("DEBUG BACKEND: Block operation result: $success")
+                val success =
+                        blockService.blockUser(
+                                userId,
+                                request.blockedUserId,
+                                request.conversationId
+                        )
 
                 if (success) {
                     call.respond(HttpStatusCode.OK, mapOf("message" to "User blocked successfully"))
                 } else {
                     call.respond(
                             HttpStatusCode.BadRequest,
-                            mapOf("error" to "User is already blocked")
+                            mapOf("error" to "Already blocked, or not your conversation")
                     )
                 }
             }
 
             // Unblock a user
-            delete("/unblock/{userId}") {
+            delete("/unblock/{id}") {
                 val principal = call.principal<JWTPrincipal>()
                 val blockerId =
                         principal?.payload?.subject
                                 ?: return@delete call.respond(HttpStatusCode.Unauthorized)
 
-                val blockedUserId =
-                        call.parameters["userId"]
+                val target =
+                        call.parameters["id"]
                                 ?: return@delete call.respond(
                                         HttpStatusCode.BadRequest,
-                                        mapOf("error" to "Missing userId")
+                                        mapOf("error" to "Missing id")
                                 )
 
-                println(
-                        "DEBUG BACKEND: Unblock request - blockerId: $blockerId, blockedId: $blockedUserId"
-                )
-
-                val success = blockService.unblockUser(blockerId, blockedUserId)
-
-                println("DEBUG BACKEND: Unblock operation result: $success")
+                val success = blockService.unblock(blockerId, target)
 
                 if (success) {
                     call.respond(

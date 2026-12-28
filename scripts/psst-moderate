@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Handles user reports. Run on the server from the directory with docker-compose.yml.
+#
+#   psst-moderate reports          open reports, oldest first
+#   psst-moderate chat <report>    last 50 messages of the reported conversation
+#   psst-moderate ban <user>       close an account; takes effect immediately
+#   psst-moderate unban <user>     reopen it
+#   psst-moderate close <report>   mark a report as handled
+#   psst-moderate underage         active accounts whose birth date is under 18
+set -euo pipefail
+
+cd "${PSST_DIR:-$(dirname "$(readlink -f "$0")")/..}"
+
+sql() {
+    # Expanded inside the container, where compose has set both variables
+    docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+}
+
+# Ids go straight into SQL, so accept nothing but a UUID
+need_id() {
+    [[ "${1:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "Expected an id, got: '${1:-}'" >&2; exit 1; }
+}
+
+case "${1:-}" in
+reports)
+    sql <<SQL
+SELECT r.id AS report, to_timestamp(r.created_at / 1000)::timestamp(0) AS at, r.reason, r.details,
+       u.display_name AS reported_name, r.reported_id AS reported_user, u.is_banned AS banned,
+       (SELECT count(*) FROM reports x WHERE x.reported_id = r.reported_id) AS total_reports
+FROM reports r JOIN users u ON u.id = r.reported_id
+WHERE r.status = 'open' ORDER BY r.created_at;
+SQL
+    ;;
+chat)
+    need_id "${2:-}"
+    sql <<SQL
+SELECT * FROM (
+    SELECT to_timestamp(m.timestamp / 1000)::timestamp(0) AS at,
+           CASE WHEN m.sender_id = r.reported_id THEN 'REPORTED' ELSE 'reporter' END AS sender,
+           m.content
+    FROM reports r JOIN messages m ON m.conversation_id = r.conversation_id
+    WHERE r.id = '$2' ORDER BY m.timestamp DESC LIMIT 50
+) recent ORDER BY at;
+SQL
+    ;;
+ban)
+    need_id "${2:-}"
+    sql <<<"UPDATE users SET is_banned = TRUE WHERE id = '$2' RETURNING id, display_name, is_banned;"
+    ;;
+unban)
+    need_id "${2:-}"
+    sql <<<"UPDATE users SET is_banned = FALSE WHERE id = '$2' RETURNING id, display_name, is_banned;"
+    ;;
+close)
+    need_id "${2:-}"
+    sql <<<"UPDATE reports SET status = 'closed' WHERE id = '$2' RETURNING id, status;"
+    ;;
+underage)
+    sql <<SQL
+SELECT id, display_name, birth_date FROM users
+WHERE NOT is_deleted AND NOT is_banned AND birth_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  AND birth_date::date > current_date - interval '18 years'
+ORDER BY birth_date;
+SQL
+    ;;
+*)
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac

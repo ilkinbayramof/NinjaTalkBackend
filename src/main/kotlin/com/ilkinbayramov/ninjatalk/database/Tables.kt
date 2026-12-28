@@ -17,6 +17,8 @@ object Users : Table() {
     val createdAt = long("created_at")
     val isDeleted = bool("is_deleted").default(false)
     val deletedAt = long("deleted_at").nullable()
+    // Closed by a moderator (scripts/psst-moderate). Reversible, unlike deletion.
+    val isBanned = bool("is_banned").default(false)
     val isPremium = bool("is_premium").default(false)
     val fcmToken = varchar("fcm_token", 255).nullable()
 

@@ -4,6 +4,7 @@ import com.ilkinbayramov.ninjatalk.models.requests.ForgotPasswordRequest
 import com.ilkinbayramov.ninjatalk.models.requests.LoginRequest
 import com.ilkinbayramov.ninjatalk.models.requests.RegisterRequest
 import com.ilkinbayramov.ninjatalk.models.responses.ErrorResponse
+import com.ilkinbayramov.ninjatalk.services.AccountSuspendedException
 import com.ilkinbayramov.ninjatalk.services.AuthService
 import io.ktor.server.html.*
 import kotlinx.html.*
@@ -41,7 +42,11 @@ fun Route.authRoutes(authService: AuthService) {
                     .onFailure { error ->
                         call.respond(
                                 HttpStatusCode.Unauthorized,
-                                ErrorResponse("LOGIN_FAILED", error.message ?: "Unknown error")
+                                ErrorResponse(
+                                        if (error is AccountSuspendedException) "ACCOUNT_SUSPENDED"
+                                        else "LOGIN_FAILED",
+                                        error.message ?: "Unknown error"
+                                )
                         )
                     }
         }

@@ -1,6 +1,7 @@
 package com.ilkinbayramov.ninjatalk.routes
 
 import com.ilkinbayramov.ninjatalk.models.requests.UpdateBioRequest
+import com.ilkinbayramov.ninjatalk.models.toPublic
 import com.ilkinbayramov.ninjatalk.models.requests.UpdateUsernameRequest
 import com.ilkinbayramov.ninjatalk.services.AuthService
 import com.ilkinbayramov.ninjatalk.services.FileService
@@ -61,29 +62,15 @@ fun Route.userRoutes(
                             userService.getAllUsers()
                         }
 
-                // Filter out:
-                // 1. Users that current user has blocked
-                // 2. Users that have blocked current user
-                val filteredUsers =
-                        allUsers.filter { user ->
-                            val userId1 = userId
-                            val userId2 = user.id
-
-                            // Check if current user blocked this user OR this user blocked current
-                            // user
-                            val isBlocked =
-                                    blockService.isBlocked(userId1, userId2) ||
-                                            blockService.isBlocked(userId2, userId1)
-
-                            !isBlocked && user.id != userId // Also exclude self
-                        }
+                val hidden = blockService.hiddenFromDiscovery(userId)
+                val filteredUsers = allUsers.filter { it.id != userId && it.id !in hidden }
 
                 // Boosted profiles surface first - this is what people are paying for
                 val boosted = boostService.activeBoostUserIds()
                 val ordered =
                         filteredUsers.sortedByDescending { user -> user.id in boosted }
 
-                call.respond(ordered)
+                call.respond(ordered.map { it.toPublic() })
             }
         }
 

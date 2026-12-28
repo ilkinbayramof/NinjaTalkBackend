@@ -7,6 +7,7 @@ import com.ilkinbayramov.ninjatalk.routes.authRoutes
 import com.ilkinbayramov.ninjatalk.routes.blockRoutes
 import com.ilkinbayramov.ninjatalk.routes.boostRoutes
 import com.ilkinbayramov.ninjatalk.routes.chatRoutes
+import com.ilkinbayramov.ninjatalk.routes.reportRoutes
 import com.ilkinbayramov.ninjatalk.routes.userRoutes
 import com.ilkinbayramov.ninjatalk.routes.webSocketRoutes
 import com.ilkinbayramov.ninjatalk.services.AuthService
@@ -96,7 +97,8 @@ fun Application.module() {
         jwt("auth-jwt") {
             verifier(JWT.require(Algorithm.HMAC256(jwtSecret)).build())
             validate { credential ->
-                if (credential.payload.subject != null) {
+                val userId = credential.payload.subject
+                if (userId != null && userService.isActive(userId)) {
                     JWTPrincipal(credential.payload)
                 } else {
                     null
@@ -110,8 +112,9 @@ fun Application.module() {
         userRoutes(userService, jwtService, fileService, boostService)
         chatRoutes(chatService)
         blockRoutes()
+        reportRoutes()
         boostRoutes(boostService)
-        webSocketRoutes(chatService)
+        webSocketRoutes(chatService, userService)
 
         // Serve static files
         staticFiles("/uploads", File("uploads"))

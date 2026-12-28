@@ -132,5 +132,24 @@ Mail goes through Resend. `SMTP_USERNAME` is the literal word `resend`, `SMTP_PA
 API key, and `SMTP_FROM_EMAIL` is the address recipients see — it must be on a domain verified
 with Resend. Use port **2465**, not 465: Hetzner blocks outbound 25 and 465 on new accounts.
 
+Set `REPORT_EMAIL` to the inbox that should receive user reports. Every report is also stored in
+the `reports` table.
+
+## Handling reports
+
+From `/opt/psst` on the server:
+
+```
+scripts/psst-moderate reports          # open reports
+scripts/psst-moderate chat <report>    # the reported conversation
+scripts/psst-moderate ban <user>       # close the account, effective immediately
+scripts/psst-moderate unban <user>
+scripts/psst-moderate close <report>   # mark the report as handled
+scripts/psst-moderate underage         # accounts registered before the 18+ check existed
+```
+
+A banned account is signed out, cannot sign in, disappears from discovery and gets no pushes. Its
+e-mail address stays taken, so the same address cannot register again.
+
 With no SMTP variables set, reset e-mails are not sent — the link is printed to the console
 instead, which is what you want locally.

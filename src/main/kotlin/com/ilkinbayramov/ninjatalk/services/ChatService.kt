@@ -14,7 +14,9 @@ class ChatService(
 
         suspend fun createOrGetConversation(user1Id: String, user2Id: String): String =
                 DatabaseFactory.dbQuery {
-                        // Check if conversation already exists (either direction)
+                        // The chat this user started with the other one. If the other one started
+                        // a chat too, it is anonymous for this user: opening it from a profile
+                        // would tell them who wrote it.
                         val existing =
                                 Conversations.select {
                                                 ((Conversations.user1Id eq user1Id) and
@@ -22,7 +24,7 @@ class ChatService(
                                                         ((Conversations.user1Id eq user2Id) and
                                                                 (Conversations.user2Id eq user1Id))
                                         }
-                                        .singleOrNull()
+                                        .firstOrNull { startedBy(it) == user1Id }
 
                         if (existing != null) {
                                 existing[Conversations.id]
@@ -69,7 +71,7 @@ class ChatService(
                                                                 ?: 0L) > deletedAt
                                         }
 
-                        conversations.map { row ->
+                        conversations.mapNotNull { row ->
                                 val conversationId = row[Conversations.id]
                                 val deletedAt = deletedAtFor(row, userId)
                                 // Only messages newer than this user's deletion are visible to them
@@ -99,14 +101,7 @@ class ChatService(
                                                 row[Conversations.user1Id]
                                         }
 
-                                // Get first message to determine who initiated
-                                val firstMessage =
-                                        Messages.select(visibleMessages)
-                                                .orderBy(Messages.timestamp to SortOrder.ASC)
-                                                .limit(1)
-                                                .singleOrNull()
-
-                                // If current user sent first message, show real name
+                                // If current user started the chat, show real name
                                 // Otherwise show anonymous name
                                 val otherUser =
                                         Users.select { Users.id eq otherUserId }.singleOrNull()
@@ -115,16 +110,16 @@ class ChatService(
                                 // side of the chat never notices the account is gone. Never fall
                                 // back to the e-mail here: after deletion it is a placeholder.
                                 val displayName =
-                                        if (firstMessage?.get(Messages.senderId) == userId) {
+                                        if (startedBy(row) == userId) {
                                                 // User initiated - show the other person's name
                                                 otherUser?.get(Users.displayName)
-                                                        ?: getAnonymousName(
+                                                        ?: anonymousNameOf(
                                                                 otherUserId,
                                                                 conversationId
                                                         )
                                         } else {
                                                 // User received - show anonymous name
-                                                getAnonymousName(otherUserId, conversationId)
+                                                anonymousNameOf(otherUserId, conversationId)
                                         }
 
                                 // Get last message
@@ -133,6 +128,9 @@ class ChatService(
                                                 .orderBy(Messages.timestamp to SortOrder.DESC)
                                                 .limit(1)
                                                 .singleOrNull()
+                                                // Only messages of a blocked sender: to this user
+                                                // the chat does not exist
+                                                ?: return@mapNotNull null
 
                                 // Count unread messages
                                 val unreadCount =
@@ -148,8 +146,8 @@ class ChatService(
                                         id = conversationId,
                                         otherUserId = otherUserId,
                                         otherUserAnonymousName = displayName,
-                                        lastMessage = lastMessage?.get(Messages.content),
-                                        lastMessageTimestamp = lastMessage?.get(Messages.timestamp),
+                                        lastMessage = lastMessage[Messages.content],
+                                        lastMessageTimestamp = lastMessage[Messages.timestamp],
                                         unreadCount = unreadCount
                                 )
                         }
@@ -224,14 +222,18 @@ class ChatService(
                         val receiverId =
                                 if (conversation[Conversations.user1Id] == senderId) {
                                         conversation[Conversations.user2Id]
-                                } else {
+                                } else if (conversation[Conversations.user2Id] == senderId) {
                                         conversation[Conversations.user1Id]
+                                } else {
+                                        // Not their conversation
+                                        return@dbQuery null
                                 }
 
                         // Being blocked must look exactly like a normal send to the sender, so
                         // the message is still stored and returned - it is just never shown to the
                         // recipient and never triggers a notification.
-                        val blockedByReceiver = blockService.isBlocked(receiverId, senderId)
+                        val blockedByReceiver =
+                                blockService.isBlockedIn(conversation, receiverId, senderId)
 
                         val messageId = UUID.randomUUID().toString()
                         val timestamp = System.currentTimeMillis()
@@ -258,11 +260,12 @@ class ChatService(
                                         senderId = senderId,
                                         content = content,
                                         timestamp = timestamp,
-                                        isRead = false
+                                        isRead = false,
+                                        hiddenForRecipient = blockedByReceiver
                                 )
 
                         // Get sender's anonymous name for the notification
-                        val senderAnonymousName = getAnonymousName(senderId, conversationId)
+                        val senderAnonymousName = anonymousNameOf(senderId, conversationId)
 
                         // Send FCM push notification to recipient - not when blocked, that
                         // would defeat the block
@@ -277,18 +280,6 @@ class ChatService(
 
                         newMessage
                 }
-
-        private fun getAnonymousName(userId: String, conversationId: String): String {
-                val identity =
-                        AnonymousIdentities.select {
-                                        (AnonymousIdentities.userId eq userId) and
-                                                (AnonymousIdentities.conversationId eq
-                                                        conversationId)
-                                }
-                                .singleOrNull()
-
-                return identity?.get(AnonymousIdentities.anonymousName) ?: "anon0000000"
-        }
 
         private fun createAnonymousIdentity(userId: String, conversationId: String) {
                 // Generate unique anonymous name
@@ -335,7 +326,7 @@ class ChatService(
          * Deletes the conversation for [userId] only. The other participant keeps their copy and
          * all messages. If a new message arrives afterwards, the conversation reappears for this
          * user containing only the new messages. The rows are physically removed only once both
-         * participants have deleted the conversation.
+         * participants have deleted the conversation, and never while it is blocked or reported.
          */
         suspend fun deleteConversation(conversationId: String, userId: String): Boolean =
                 DatabaseFactory.dbQuery {
@@ -363,7 +354,17 @@ class ChatService(
                         val otherAlsoDeletedEverything =
                                 otherDeletedAt != null && otherDeletedAt >= lastMessageAt
 
-                        if (otherAlsoDeletedEverything) {
+                        // A blocked chat has to survive, or the blocked person could start over.
+                        // A reported one is still needed by the moderator.
+                        val mustBeKept =
+                                BlockedUsers.select {
+                                                BlockedUsers.conversationId eq conversationId
+                                        }
+                                        .count() > 0 ||
+                                        Reports.select { Reports.conversationId eq conversationId }
+                                                .count() > 0
+
+                        if (otherAlsoDeletedEverything && !mustBeKept) {
                                 hardDeleteConversation(conversationId)
                         } else {
                                 Conversations.update({ Conversations.id eq conversationId }) {

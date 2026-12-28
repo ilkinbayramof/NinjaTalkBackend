@@ -21,7 +21,7 @@ object DatabaseFactory {
             println("DATABASE: Creating tables...")
 
             // Force create tables (will skip if already exist with IF NOT EXISTS)
-            SchemaUtils.create(Users, Conversations, Messages, AnonymousIdentities, BlockedUsers, PasswordResetTokens, Boosts)
+            SchemaUtils.create(Users, Conversations, Messages, AnonymousIdentities, BlockedUsers, PasswordResetTokens, Boosts, Reports)
 
             // Migration: per-user conversation delete columns (existing installs)
             exec("ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user1_deleted_at BIGINT")
@@ -30,6 +30,23 @@ object DatabaseFactory {
             exec(
                     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS hidden_for_recipient BOOLEAN NOT NULL DEFAULT FALSE"
             )
+
+            // Blocks used to apply to a person; now they apply to a chat. Older ones are attached to
+            // the only chat the two people could have had back then.
+            exec("ALTER TABLE ${BlockedUsers.tableName} ADD COLUMN IF NOT EXISTS conversation_id VARCHAR(36)")
+            exec(
+                    """
+                UPDATE ${BlockedUsers.tableName} b
+                SET conversation_id = (
+                    SELECT c.id FROM conversations c
+                    WHERE (c.user1_id = b.blocker_id AND c.user2_id = b.blocked_id)
+                       OR (c.user1_id = b.blocked_id AND c.user2_id = b.blocker_id)
+                    ORDER BY c.created_at LIMIT 1)
+                WHERE b.conversation_id IS NULL
+            """.trimIndent()
+            )
+
+            exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE")
 
             exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(20)")
             // Backfill accounts created before usernames existed. LEFT(..., 20) matters: an

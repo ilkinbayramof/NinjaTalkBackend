@@ -1,6 +1,7 @@
 package com.ilkinbayramov.ninjatalk.models
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 data class Conversation(
@@ -19,7 +20,9 @@ data class Message(
         val senderId: String,
         val content: String,
         val timestamp: Long,
-        val isRead: Boolean
+        val isRead: Boolean,
+        /** The recipient blocked the sender. Never serialized: the sender must not find out. */
+        @Transient val hiddenForRecipient: Boolean = false
 )
 
 @Serializable data class SendMessageRequest(val conversationId: String, val content: String)
